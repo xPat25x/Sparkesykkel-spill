@@ -13,11 +13,12 @@
     <meta name="theme-color" content="#2c5e1a" />
     <title>Sparkesykkel | Deathtrip</title>
     <link rel="icon" href="deathtrip.png" type="image/png" />
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="styles.css?v=perf" />
     <script src="loop.js" defer></script>
-    <script src="scene.js" defer></script>
-    <script src="game.js" defer></script>
-    <script src="experience.js" defer></script>
+    <script src="graphics.js?v=perf" defer></script>
+    <script src="scene.js?v=perf" defer></script>
+    <script src="game.js?v=perf" defer></script>
+    <script src="experience.js?v=perf" defer></script>
     <script src="interface.js" defer></script>
   </head>
   <body>
@@ -338,6 +339,15 @@
             Av
           </button>
         </div>
+        <div class="setting-row">
+          <label for="graphicsQuality"><strong>Grafikk</strong><small>Automatisk tilpasning for jevn spilling.</small></label>
+          <select id="graphicsQuality" class="graphics-select" aria-describedby="graphicsStatus">
+            <option value="auto">Auto</option>
+            <option value="light">Lett</option>
+            <option value="high">Høy</option>
+          </select>
+        </div>
+        <p id="graphicsStatus" class="graphics-status" aria-live="off">Auto · Lett</p>
         <div class="setting-row danger-setting">
           <span
             ><strong>Nullstill spilldata</strong

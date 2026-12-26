@@ -824,3 +824,39 @@ test("A real collision finishes its animation and the result can start a clean n
   assert.equal(await page.evaluate(() => __gameTest.player.speed), 6.5);
   await finish(page);
 });
+
+
+test("Adaptive graphics keeps one visual render per display frame and retains the starting shield DOM", async () => {
+  const page = await open(1024, 768, false, true);
+  await page.locator("#settingsBtn").click();
+  await page.locator("#graphicsQuality").selectOption("light");
+  await page.locator('button[aria-label="Lukk innstillinger"]').click();
+  await page.evaluate(() => {
+    const ctx = document.getElementById("gameCanvas").getContext("2d");
+    const old = ctx.drawImage.bind(ctx);
+    window.__paintCount = 0;
+    ctx.drawImage = (...args) => { __paintCount++; return old(...args); };
+  });
+  await page.locator("#startBtn").click();
+  const result = await page.evaluate(() => {
+    const bar = document.querySelector(".powerup-progress");
+    __stepFrames(1);
+    const initialPaints = __paintCount;
+    __stepFrames(60, 1000 / 30);
+    return {
+      frames: __gameTest.frameCount,
+      renders: __paintCount - initialPaints,
+      sameBar: bar === document.querySelector(".powerup-progress"),
+      remaining: __gameTest.activePowerUps[0].timeLeft,
+      seconds: document.getElementById("runTime").textContent,
+      quality: document.querySelector("main").dataset.graphics,
+    };
+  });
+  assert.equal(result.frames, 120);
+  assert.equal(result.renders, 60);
+  assert.equal(result.sameBar, true);
+  assert.equal(result.remaining, 60);
+  assert.equal(result.seconds, "0:02");
+  assert.equal(result.quality, "light");
+  await finish(page);
+});

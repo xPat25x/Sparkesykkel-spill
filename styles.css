@@ -1872,3 +1872,9 @@ kbd {
 .powerup-icon svg {
   display: block;
 }
+
+/* A lighter presentation option never changes physics, input or collision. */
+.graphics-select{font:inherit;border:1px solid var(--border, #8ea87e);border-radius:8px;background:var(--panel, #f3f8ef);color:var(--text, #1b2b16);padding:7px 9px;min-width:92px;cursor:pointer}
+.graphics-status{font-size:.78rem;opacity:.8;text-align:right;margin:4px 0 10px}
+.dark-mode .graphics-select{background:#1e2d21;color:#eff5ea;border-color:#576e52}
+.game-container[data-graphics="light"] .powerup-progress{transition:none}

@@ -1,6 +1,7 @@
 /* Presentation only: the playfield, spawn lanes and hitboxes stay in game.js. */
 window.DeathtripScene = (() => {
   let asphalt;
+  const backgrounds = new Map();
   function roadTexture(ctx) {
     if (!asphalt) {
       const tile = document.createElement("canvas");
@@ -15,18 +16,76 @@ window.DeathtripScene = (() => {
     }
     return asphalt;
   }
-  function drawRoad(ctx, { width, height, frame, drunk, distortion }) {
+  // Cache the expensive, stationary asphalt and sidewalk layers. The moving
+  // lane markings / scenery are still rendered from the same simulation frame.
+  function soberBase(width, height, textured) {
+    const key = width + "x" + height + ":" + textured;
+    if (backgrounds.has(key)) return backgrounds.get(key);
+    const tile = document.createElement("canvas");
+    tile.width = width; tile.height = height;
+    const pen = tile.getContext("2d");
+    const road = width * 0.85, left = (width - road) / 2;
+    const sidewalk = Math.min(40, left * 0.8);
+    pen.fillStyle = "#4caf50"; pen.fillRect(0,0,width,height);
+    pen.fillStyle = "#d7d9d5";
+    pen.fillRect(left-sidewalk,0,sidewalk,height);
+    pen.fillRect(left+road,0,sidewalk,height);
+    if (textured) {
+      const surface = pen.createLinearGradient(left,0,left+road,0);
+      for(const [at,color] of [[0,"#858985"],[.14,"#989c98"],[.5,"#9e9e9e"],[.86,"#989c98"],[1,"#858985"]]) surface.addColorStop(at,color);
+      pen.fillStyle = surface; pen.fillRect(left,0,road,height);
+      pen.fillStyle = roadTexture(pen); pen.fillRect(left,0,road,height);
+    } else {
+      pen.fillStyle = "#999d99"; pen.fillRect(left,0,road,height);
+    }
+    backgrounds.set(key,tile); return tile;
+  }
+  function drawSober(ctx,{width,height,frame,quality}) {
+    const road=width*.85,left=(width-road)/2,sidewalk=Math.min(40,left*.8);
+    ctx.drawImage(soberBase(width,height,true),0,0);
+    {
+      for(let y=(frame%150)-150;y<height+40;y+=150)
+        for(const x of [9,width-9]){
+          if (quality === "high") {
+            ctx.fillStyle="#00000020";ctx.beginPath();ctx.ellipse(x+3,y+6,8,13,0,0,Math.PI*2);ctx.fill();
+          }
+          ctx.fillStyle="#2e7d32";ctx.beginPath();ctx.ellipse(x,y,8,12,0,0,Math.PI*2);ctx.fill();
+          if (quality === "high") {
+            ctx.fillStyle="#66bb6a";ctx.beginPath();ctx.arc(x-2,y-4,4,0,Math.PI*2);ctx.fill();
+          }
+        }
+      ctx.strokeStyle="#00000022";ctx.lineWidth=1;ctx.beginPath();
+      for(let y=(frame%58)-58;y<height+10;y+=58){
+        ctx.moveTo(left-sidewalk,y);ctx.lineTo(left,y);
+        ctx.moveTo(left+road,y);ctx.lineTo(left+road+sidewalk,y);
+      }
+      ctx.stroke();
+    }
+    ctx.fillStyle="#fff";
+    for(let y=(frame%80)-80;y<height;y+=80)ctx.fillRect(width/2-5,y,10,40);
+    ctx.strokeStyle="#ffc107";ctx.lineWidth=4;ctx.beginPath();
+    ctx.moveTo(left,0);ctx.lineTo(left,height);ctx.moveTo(left+road,0);ctx.lineTo(left+road,height);ctx.stroke();
+    {
+      ctx.fillStyle="#ffffffb3";
+      for(let y=(frame%120)-120;y<height;y+=120){ctx.fillRect(left-10,y,4,10);ctx.fillRect(left+road+6,y,4,10)}
+    }
+  }
+  function drawRoad(ctx, { width, height, frame, drunk, distortion, quality="high" }) {
+    if(drunk <= .2){
+      ctx.save();drawSober(ctx,{width,height,frame,quality});ctx.restore();return;
+    }
     const road = width * 0.85;
     const left = (width - road) / 2;
     const sidewalk = Math.min(40, left * 0.8);
     const offset = frame % 80;
+    const edgeStep = quality === "light" ? 30 : 15;
     const wave = (y, phase = 0) =>
       drunk > 0.2 ? Math.sin(y * 0.02 + frame * 0.05 + phase) * distortion : 0;
     const edge = (x, phase, reverse = false) => {
-      for (let i = 0; i <= Math.ceil(height / 15); i++) {
+      for (let i = 0; i <= Math.ceil(height / edgeStep); i++) {
         const y = reverse
-          ? Math.max(0, height - i * 15)
-          : Math.min(height, i * 15);
+          ? Math.max(0, height - i * edgeStep)
+          : Math.min(height, i * edgeStep);
         ctx.lineTo(x + wave(y, phase), y);
       }
     };
@@ -34,7 +93,7 @@ window.DeathtripScene = (() => {
     ctx.fillStyle = "#4caf50";
     ctx.fillRect(0, 0, width, height);
     // Verge details are outside the existing sidewalks, never obstacles.
-    for (let y = (frame % 150) - 150; y < height + 40; y += 150) {
+    for (let y = (frame % 150) - 150; quality !== "light" && y < height + 40; y += 150) {
       for (const x of [9, width - 9]) {
         ctx.fillStyle = "#00000020";
         ctx.beginPath();
@@ -115,12 +174,12 @@ window.DeathtripScene = (() => {
     }
     ctx.restore();
   }
-  function drawPickup(ctx, item) {
+  function drawPickup(ctx, item, quality = "high") {
     const radius = item.width / 2;
     ctx.save();
     ctx.translate(item.x, item.y + Math.sin(item.animationPhase) * 3);
     ctx.shadowColor = item.color;
-    ctx.shadowBlur = 14;
+    ctx.shadowBlur = quality === "high" ? 14 : 0;
     ctx.fillStyle = "#111b10";
     ctx.strokeStyle = item.color;
     ctx.lineWidth = 2;
@@ -178,5 +237,6 @@ window.DeathtripScene = (() => {
   function icon(type) {
     return `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${symbols[type] || symbols.points}</svg>`;
   }
-  return { drawRoad, drawPickup, icon };
+  function warm(width,height){soberBase(width,height,true)}
+  return { drawRoad, drawPickup, icon, warm };
 })();

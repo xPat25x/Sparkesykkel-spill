@@ -89,6 +89,27 @@ document.addEventListener('DOMContentLoaded', () => {
     // interface.js scales only its display size, including during rotation.
     canvas.width = 800;
     canvas.height = 600;
+    const qualitySelect = document.getElementById('graphicsQuality');
+    const qualityStatus = document.getElementById('graphicsStatus');
+    const graphics = new DeathtripGraphics(localStorage.getItem('graphicsQuality') || 'auto');
+    let previousRenderTime = null;
+    function updateQualityStatus() {
+      const names = { light: 'Lett', balanced: 'Balansert', high: 'Høy' };
+      const text = graphics.mode === 'auto' ? 'Auto · ' + names[graphics.detail] : names[graphics.detail];
+      if (qualityStatus.textContent !== text) qualityStatus.textContent = text;
+      const gameContainer = document.querySelector('.game-container');
+      if (gameContainer.dataset.graphics !== graphics.detail) gameContainer.dataset.graphics = graphics.detail;
+    }
+    qualitySelect.value = graphics.mode;
+    updateQualityStatus();
+    qualitySelect.addEventListener('change', () => {
+      graphics.setMode(qualitySelect.value);
+      localStorage.setItem('graphicsQuality', graphics.mode);
+      previousRenderTime = null;
+      updateQualityStatus();
+      if (!gameRunning && !gameOver) { clearCanvas(); drawRoad(); }
+    });
+
 
     function setInterfaceState(state) {
       document.querySelector('.game-container').dataset.state = state;
@@ -169,7 +190,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function drawRoad2D() {
       DeathtripScene.drawRoad(ctx, {
         width: canvas.width, height: canvas.height, frame: frameCount,
-        drunk: isDrunk ? drunkLevel : 0, distortion: roadDistortion
+        drunk: isDrunk ? drunkLevel : 0, distortion: roadDistortion, quality: graphics.detail
       });
     }
 
@@ -187,7 +208,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const scaleY = height / 60;
       ctx.save();
       ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
-      ctx.shadowBlur = 5;
+      ctx.shadowBlur = graphics.shadow ? 5 : 0;
       ctx.shadowOffsetX = 3;
       ctx.shadowOffsetY = 3;
       ctx.scale(scaleX, scaleY);
@@ -335,7 +356,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         
         ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
-        ctx.shadowBlur = 5;
+        ctx.shadowBlur = graphics.shadow ? 5 : 0;
         ctx.shadowOffsetX = 3;
         ctx.shadowOffsetY = 3;
         if (usePlayerImage && playerImage.complete) {
@@ -591,7 +612,7 @@ document.addEventListener('DOMContentLoaded', () => {
           ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
           ctx.shadowOffsetX = 2;
           ctx.shadowOffsetY = 2;
-          ctx.shadowBlur = 4;
+          ctx.shadowBlur = graphics.shadow ? 4 : 0;
           
           const wobble = Math.sin(this.animationPhase) * this.wobbleAmount;
           const bob = Math.sin(this.animationPhase * 2) * this.bobAmount;
@@ -725,7 +746,6 @@ document.addEventListener('DOMContentLoaded', () => {
           }
           
           ctx.restore();
-          this.animationPhase += 0.05;
         },
         draw2D() {
           if (this.type === 'pedestrian') {
@@ -1055,6 +1075,8 @@ document.addEventListener('DOMContentLoaded', () => {
       gamePaused = false;
       releaseControls();
       simulationClock.reset();
+      previousRenderTime = null;
+      graphics.lastRender = null;
       setInterfaceState('playing');
       document.getElementById('pauseBtn').focus({ preventScroll: true });
       animationId = requestAnimationFrame(gameLoop);
@@ -1162,19 +1184,21 @@ document.addEventListener('DOMContentLoaded', () => {
     // tegner alle elementer og håndterer kollisjoner
     const simulationClock = new DeathtripClock(() => {
       if (!gameRunning || gamePaused) return false;
-      try { updateGameFrame(); }
-      finally {
-        while (frameTransformSaves > 0) {
-          ctx.restore();
-          frameTransformSaves--;
-        }
-      }
+      updateGameFrame();
       return gameRunning && !gamePaused;
     });
 
     function gameLoop(timestamp) {
       if (!gameRunning || gamePaused) return;
-      simulationClock.advance(timestamp);
+      const ticks = simulationClock.advance(timestamp);
+      if (gameRunning && !gamePaused && ticks > 0 && graphics.shouldRender(timestamp)) {
+        const before = performance.now();
+        renderGameFrame();
+        const gap = previousRenderTime === null ? 1000 / 60 : timestamp - previousRenderTime;
+        previousRenderTime = timestamp;
+        graphics.observe(gap, performance.now() - before);
+        updateQualityStatus();
+      }
       if (gameRunning && !gamePaused) animationId = requestAnimationFrame(gameLoop);
     }
 
@@ -1185,134 +1209,18 @@ document.addEventListener('DOMContentLoaded', () => {
       } }));
     }
 
-    function updateGameFrame() {
-      const speedFactor = 1;
+    function renderGameFrame() {
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
-      // Make sure we always start with a clean state
-      if (frameCount === 0) {
-        ctx.globalAlpha = 1.0;
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.filter = 'none';
-        ctx.resetTransform ? ctx.resetTransform() : ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        
-        // Vis et sikkerhetstips når spillet starter
-        showSafetyTip();
-      }
-      
-      // Vis et nytt sikkerhetstips hvert 15. sekund (900 frames ved 60fps)
-      if (frameCount % 900 === 0 && frameCount > 0) {
-        showSafetyTip();
-      }
-      
-      // Reset transforms at the beginning of each frame
       ctx.resetTransform ? ctx.resetTransform() : ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.shadowBlur = 0;
       clearCanvas();
-      
-      if (motionBlurEnabled && (Math.abs(player.speedX) > 3 || Math.abs(player.speedY) > 3)) {
-        applyMotionBlur();
-      } else {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-      }
-      
-      // Gradually increase drunk level based on score milestones
-      if (isDrunk && drunkLevel < 1.0) {
-        // Set drunkLevel based directly on the score (1% per point, up to 100%)
-        const newDrunkLevel = Math.min(1.0, score / 100);
-        
-        // If the drunk level has increased, show effects
-        if (newDrunkLevel > drunkLevel) {
-          const oldLevel = drunkLevel;
-          drunkLevel = newDrunkLevel;
-          
-          // Play drunk level up sound if crossing a threshold
-          if (Math.floor(oldLevel * 10) < Math.floor(drunkLevel * 10)) {
-          playSoundEffect('drunkLevel');
-          
-          // Show message about increasing drunkenness
-          if (drunkLevel > 0.1) {
-            showMessage("Beruselsen øker! 🍺", 60);
-            
-            // Keep the score milestone message, but avoid flashing an
-            // extra DOM overlay over the playfield.
-          }
-          
-          console.log(`Drunk level increased to ${drunkLevel.toFixed(2)} at score ${score}`);
-          }
-        }
-      }
-      
-      // Subtle, continuous impaired-vision movement instead of flashing,
-      // random screen shifts and frame-copy glitches.
-      if (isDrunk && drunkLevel > 0.1) applyDrunkScreenEffects();
-
-      // Apply road distortion based on drunk level
-      roadDistortion = drunkLevel * 12; // Visible but less abrupt road waviness
-      
-      drawRoad();
-      
-      // Make the screen edges wavy when drunk - intensity based on drunk level
-      // Only for higher drunk levels and reduced complexity
-      if (false) { // Deaktiverer bølgende linjer som kan blokkere sikten
-        ctx.save();
-        ctx.strokeStyle = `rgba(255, 220, 150, ${drunkLevel * 0.15})`;
-        ctx.lineWidth = 10 * drunkLevel;
-        ctx.beginPath();
-        // Reduced number of points for the wave
-        for (let i = 0; i < canvas.width; i += 40) { // Increased step size from 40 to 60
-          const waveHeight = Math.sin(i * 0.05 + Math.floor(frameCount * 0.03)) * 8 * drunkLevel;
-          if (i === 0) {
-            ctx.moveTo(i, waveHeight);
-          } else {
-            ctx.lineTo(i, waveHeight);
-          }
-        }
-        ctx.stroke();
-        ctx.restore();
-      }
-      
-      // Draw wheel tracks (before the player) - limited for performance
-      if (frameCount % 4 === 0 && Math.abs(player.speedX) > 4) { // Only draw every 4th frame when moving fast
+      if (motionBlurEnabled && graphics.detail === 'high' && (Math.abs(player.speedX) > 3 || Math.abs(player.speedY) > 3)) applyMotionBlur();
+      try {
+        if (isDrunk && drunkLevel > 0.1) applyDrunkScreenEffects();
+        drawRoad();
         drawWheelTracks();
-      }
-      
-      frameCount++;
-      if (frameCount % obstacleFrequency === 0) {
-        obstacles.push(createObstacle());
-        if (frameCount % 500 === 0) {
-          obstacleSpeed += 0.5; // Increased speed increment
-          if (obstacleFrequency > 30) obstacleFrequency -= 5; // Spawn obstacles faster
-        }
-      }
-      
-      // Legg til ekstra hindringer basert på poeng
-      const extraObstacleChance = Math.min(0.05, score * 0.0005); // Økende sannsynlighet med poeng
-      if (Math.random() < extraObstacleChance) {
-        // Legg til en ekstra bil hvis det er få hindringer på skjermen
-        if (obstacles.length < 10 + Math.floor(score/20)) {
-          const extraObstacle = createObstacle();
-          // Sørg for at ekstra hindringer er litt mer spredt på veien
-          extraObstacle.y = -extraObstacle.height - Math.random() * 100;
-          obstacles.push(extraObstacle);
-        }
-      }
-      
-      // Reduser hindringfrekvensen (spawn raskere) basert på poeng
-      const newFrequency = Math.max(30, 100 - Math.floor(score/5) * 2);
-      if (obstacleFrequency > newFrequency) {
-        obstacleFrequency = newFrequency;
-      }
-      
-      if (frameCount % 200 === 0 && obstacles.length < 8) {
-        obstacles.push(createObstacle());
-      }
-      if (frameCount % 200 === 0) {
-        collectibles.push(createCollectible());
-      }
-      player.update(keys, speedFactor);
-      player.draw();
-      
+        player.draw();
       // Draw player hitbox in debug mode
       if (debugMode) {
         const playerHitbox = {
@@ -1326,29 +1234,9 @@ document.addEventListener('DOMContentLoaded', () => {
       
       // Avoid per-frame random speed streaks that flash beside the scooter.
 
-      // Process obstacles with optimized collision detection
-      for (let i = obstacles.length - 1; i >= 0; i--) {
-        const obstacle = obstacles[i];
-        const isOffScreen = obstacle.update(speedFactor);
-        if (isOffScreen) {
-          obstacles.splice(i, 1);
-          
-          // Add to score when obstacle is successfully avoided
-          if (!obstacle.crashed) {
-            score += 1;
-            runAvoided++;
-          scoreDisplay.textContent = score;
-          
-          // Vis melding ved poengmilepæler
-          if (score % 20 === 0) {
-            showMessage(`Vanskelighetsgrad øker! ${score} poeng`, 90);
-            // Kort kameraskjelv som indikerer økt vanskelighetsgrad
-            if (cameraShakeEnabled) {
-              cameraShake = 3;
-              }
-            }
-          }
-        } else {
+
+        for (let i = obstacles.length - 1; i >= 0; i--) {
+          const obstacle = obstacles[i];
           obstacle.draw();
           
           // Draw obstacle hitbox in debug mode
@@ -1386,6 +1274,126 @@ document.addEventListener('DOMContentLoaded', () => {
             drawHitbox(obstacleHitbox, 'rgba(255, 0, 0, 0.5)');
           }
           
+
+        }
+        for (let i = collectibles.length - 1; i >= 0; i--) {
+          const collectible = collectibles[i];
+          collectible.draw();
+          
+          // Draw collectible hitbox in debug mode
+          if (debugMode) {
+            const collectibleHitbox = {
+              x: collectible.x - collectible.width * 0.6,
+              y: collectible.y - collectible.width * 0.6,
+              width: collectible.width * 1.2,
+              height: collectible.width * 1.2
+            };
+            drawHitbox(collectibleHitbox, 'rgba(0, 255, 255, 0.5)');
+          }
+          
+
+        }
+        for (const effect of powerUpEffects) effect.draw();
+      } finally {
+        while (frameTransformSaves > 0) { ctx.restore(); frameTransformSaves--; }
+      }
+    }
+
+    function updateGameFrame() {
+      const speedFactor = 1;
+      if (frameCount === 0 || frameCount % 900 === 0) showSafetyTip();
+
+      // Gradually increase drunk level based on score milestones
+      if (isDrunk && drunkLevel < 1.0) {
+        // Set drunkLevel based directly on the score (1% per point, up to 100%)
+        const newDrunkLevel = Math.min(1.0, score / 100);
+        
+        // If the drunk level has increased, show effects
+        if (newDrunkLevel > drunkLevel) {
+          const oldLevel = drunkLevel;
+          drunkLevel = newDrunkLevel;
+          
+          // Play drunk level up sound if crossing a threshold
+          if (Math.floor(oldLevel * 10) < Math.floor(drunkLevel * 10)) {
+          playSoundEffect('drunkLevel');
+          
+          // Show message about increasing drunkenness
+          if (drunkLevel > 0.1) {
+            showMessage("Beruselsen øker! 🍺", 60);
+            
+            // Keep the score milestone message, but avoid flashing an
+            // extra DOM overlay over the playfield.
+          }
+          
+          console.log(`Drunk level increased to ${drunkLevel.toFixed(2)} at score ${score}`);
+          }
+        }
+      }
+      
+      roadDistortion = drunkLevel * 12;
+      // Wheel-tracks are updated at their original cadence, then drawn independently.
+      if (frameCount % 4 === 0 && Math.abs(player.speedX) > 4) updateWheelTracks();
+
+      frameCount++;
+      if (frameCount % obstacleFrequency === 0) {
+        obstacles.push(createObstacle());
+        if (frameCount % 500 === 0) {
+          obstacleSpeed += 0.5; // Increased speed increment
+          if (obstacleFrequency > 30) obstacleFrequency -= 5; // Spawn obstacles faster
+        }
+      }
+      
+      // Legg til ekstra hindringer basert på poeng
+      const extraObstacleChance = Math.min(0.05, score * 0.0005); // Økende sannsynlighet med poeng
+      if (Math.random() < extraObstacleChance) {
+        // Legg til en ekstra bil hvis det er få hindringer på skjermen
+        if (obstacles.length < 10 + Math.floor(score/20)) {
+          const extraObstacle = createObstacle();
+          // Sørg for at ekstra hindringer er litt mer spredt på veien
+          extraObstacle.y = -extraObstacle.height - Math.random() * 100;
+          obstacles.push(extraObstacle);
+        }
+      }
+      
+      // Reduser hindringfrekvensen (spawn raskere) basert på poeng
+      const newFrequency = Math.max(30, 100 - Math.floor(score/5) * 2);
+      if (obstacleFrequency > newFrequency) {
+        obstacleFrequency = newFrequency;
+      }
+      
+      if (frameCount % 200 === 0 && obstacles.length < 8) {
+        obstacles.push(createObstacle());
+      }
+      if (frameCount % 200 === 0) {
+        collectibles.push(createCollectible());
+      }
+      player.update(keys, speedFactor);
+      
+      // Process obstacles with optimized collision detection
+      for (let i = obstacles.length - 1; i >= 0; i--) {
+        const obstacle = obstacles[i];
+        const isOffScreen = obstacle.update(speedFactor);
+        if (isOffScreen) {
+          obstacles.splice(i, 1);
+          
+          // Add to score when obstacle is successfully avoided
+          if (!obstacle.crashed) {
+            score += 1;
+            runAvoided++;
+          scoreDisplay.textContent = score;
+          
+          // Vis melding ved poengmilepæler
+          if (score % 20 === 0) {
+            showMessage(`Vanskelighetsgrad øker! ${score} poeng`, 90);
+            // Kort kameraskjelv som indikerer økt vanskelighetsgrad
+            if (cameraShakeEnabled) {
+              cameraShake = 3;
+              }
+            }
+          }
+        } else {
+          if (!obstacle.inCollision || obstacle.type !== 'pedestrian') obstacle.animationPhase += 0.05;
+
           if (checkCollision(player, obstacle)) {
             const collisionEffect = createParticleEffect(player.x, player.y);
             runCollisionAnimation(collisionEffect, obstacle);
@@ -1401,19 +1409,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (isOffScreen) {
           collectibles.splice(i, 1);
         } else {
-          collectible.draw();
-          
-          // Draw collectible hitbox in debug mode
-          if (debugMode) {
-            const collectibleHitbox = {
-              x: collectible.x - collectible.width * 0.6,
-              y: collectible.y - collectible.width * 0.6,
-              width: collectible.width * 1.2,
-              height: collectible.width * 1.2
-            };
-            drawHitbox(collectibleHitbox, 'rgba(0, 255, 255, 0.5)');
-          }
-          
+          collectible.animationPhase += 0.1;
+
           if (checkCollectibleCollision(player, collectible)) {
             collectPowerUp(collectible);
             collectibles.splice(i, 1);
@@ -1427,11 +1424,7 @@ document.addEventListener('DOMContentLoaded', () => {
       for (let i = powerUpEffects.length - 1; i >= 0; i--) {
         const effect = powerUpEffects[i];
         const active = effect.update(speedFactor);
-        if (active) {
-          effect.draw();
-        } else {
-          powerUpEffects.splice(i, 1);
-        }
+        if (!active) powerUpEffects.splice(i, 1);
       }
       
       // Create continuous effects for active power-ups (at a lower frequency)
@@ -1664,6 +1657,7 @@ document.addEventListener('DOMContentLoaded', () => {
         for (const obstacle of obstacles) {
           if (obstacle !== collidedObstacle) {
             obstacle.draw();
+            obstacle.animationPhase += 0.05;
           }
         }
         
@@ -1934,7 +1928,7 @@ document.addEventListener('DOMContentLoaded', () => {
             
             // Add some smaller text - different messages based on if player is drunk
             ctx.font = 'bold 15px Arial';
-            ctx.shadowBlur = 5;
+            ctx.shadowBlur = graphics.shadow ? 5 : 0;
             
             let crashMessage = '';
             if (isDrunk && drunkLevel > 0.1) {
@@ -2035,6 +2029,9 @@ document.addEventListener('DOMContentLoaded', () => {
     function startGame() {
       if (gameRunning) return;
       
+      graphics.reset();
+      previousRenderTime = null;
+      updateQualityStatus();
       // Reset controls before a new round.
       releaseControls();
       gamePaused = false;
@@ -2126,6 +2123,7 @@ document.addEventListener('DOMContentLoaded', () => {
       initEnvironment();
       // Start with a real animation timestamp; never send NaN into movement.
       simulationClock.reset();
+      renderGameFrame();
       updatePowerUpDisplay();
       publishRunProgress();
       document.dispatchEvent(new CustomEvent('game:start'));
@@ -2149,7 +2147,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
     
-    function drawWheelTracks() {
+    function updateWheelTracks() {
       // Only draw tracks if player is moving fast enough
       if (Math.abs(player.speedX) > 3 || Math.abs(player.speedY) > 3) {
         // Add new track at current position (less frequently)
@@ -2170,32 +2168,24 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       }
       
-      // Optimize - limit how many tracks we process at once
-      const maxTracksToProcess = Math.min(10, wheelTracks.length);
-      
-      // Draw tracks more efficiently
+      for (let i = wheelTracks.length - 1; i >= Math.max(0, wheelTracks.length - 10); i--) {
+        wheelTracks[i].alpha -= 0.03;
+        if (wheelTracks[i].alpha <= 0) wheelTracks.splice(i, 1);
+      }
+      if (wheelTracks.length > 15) wheelTracks = wheelTracks.slice(-15);
+    }
+
+    function drawWheelTracks() {
+      if (graphics.detail === 'light') return;
       ctx.save();
       ctx.fillStyle = 'rgba(100, 100, 100, 0.4)';
-      
-      for (let i = wheelTracks.length - 1; i >= Math.max(0, wheelTracks.length - maxTracksToProcess); i--) {
+      for (let i = wheelTracks.length - 1; i >= Math.max(0, wheelTracks.length - 10); i--) {
         const track = wheelTracks[i];
-        track.alpha -= 0.03; // Fade out faster
-        
-        if (track.alpha <= 0) {
-          wheelTracks.splice(i, 1);
-        } else {
-          // Batch similar tracks together
-          ctx.beginPath();
-          ctx.arc(track.x, track.y, track.width, 0, Math.PI * 2);
-          ctx.fill();
-        }
+        ctx.beginPath();
+        ctx.arc(track.x, track.y, track.width, 0, Math.PI * 2);
+        ctx.fill();
       }
       ctx.restore();
-      
-      // Limit total tracks more aggressively
-      if (wheelTracks.length > 15) {
-        wheelTracks = wheelTracks.slice(-15);
-      }
     }
 
     function endGame() {
@@ -2566,36 +2556,48 @@ document.addEventListener('DOMContentLoaded', () => {
       camera.y += (camera.targetY - camera.y) * camera.easeAmount;
     }
 
-    let lastPowerupDisplay = '';
+    let lastPowerupDisplay = null;
+    const powerupNodes = new Map();
     function updatePowerUpDisplay() {
-      const displayKey = activePowerUps.map(p => `${p.type}:${Math.floor(p.timeLeft / 6)}`).join('|');
-      if (displayKey === lastPowerupDisplay && document.getElementById('powerupContainer').childElementCount) return;
+      const container = document.getElementById('powerupContainer');
+      const displayKey = activePowerUps.map(p => p.type + ':' + Math.ceil(p.timeLeft / 6) + ':' + p.duration).join('|');
+      if (displayKey === lastPowerupDisplay && container.childElementCount) return;
       lastPowerupDisplay = displayKey;
-      const powerupContainer = document.getElementById('powerupContainer');
-      powerupContainer.innerHTML = '';
-      if (activePowerUps.length === 0) {
-        const emptyElement = document.createElement('div');
-        emptyElement.className = 'powerup-item';
-        emptyElement.innerHTML = '<span class="powerup-empty">Ingen aktive power-ups</span>';
-        powerupContainer.appendChild(emptyElement);
+      const live = new Set(activePowerUps.map(p => p.type));
+      for (const [type, row] of powerupNodes) {
+        if (!live.has(type)) { row.remove(); powerupNodes.delete(type); }
+      }
+      if (!activePowerUps.length) {
+        if (!container.querySelector('.powerup-empty')) {
+          const empty = document.createElement('div');
+          empty.className = 'powerup-item';
+          empty.innerHTML = '<span class="powerup-empty">Ingen aktive power-ups</span>';
+          container.replaceChildren(empty);
+        }
         return;
       }
-      for (const powerUp of activePowerUps) {
-        const powerupElement = document.createElement('div');
-        powerupElement.className = 'powerup-item';
-        const percentage = Math.floor((powerUp.timeLeft / powerUp.duration) * 100);
-        const timeLeft = Math.floor(powerUp.timeLeft / 60 * 100) / 100;
-        powerupElement.innerHTML = `
-          <span class="powerup-icon" style="background-color:${powerUp.color}30;">${DeathtripScene.icon(powerUp.type)}</span>
-          <div class="powerup-info">
-            <span>${getPowerUpName(powerUp.type)}</span>
-            <div class="powerup-bar">
-              <div class="powerup-progress" style="width:${percentage}%; background-color:${powerUp.color};"></div>
-            </div>
-            <span class="powerup-time">${timeLeft.toFixed(1)}s</span>
-          </div>
-        `;
-        powerupContainer.appendChild(powerupElement);
+      container.querySelector('.powerup-empty')?.parentElement.remove();
+      for (const p of activePowerUps) {
+        let row = powerupNodes.get(p.type);
+        if (!row || !row.isConnected) {
+          row = document.createElement('div');
+          row.className = 'powerup-item';
+          row.innerHTML = `
+            <span class="powerup-icon" style="background-color:${p.color}30;">${DeathtripScene.icon(p.type)}</span>
+            <div class="powerup-info">
+              <span>${getPowerUpName(p.type)}</span>
+              <div class="powerup-bar"><div class="powerup-progress" style="background-color:${p.color};"></div></div>
+              <span class="powerup-time"></span>
+            </div>`;
+          powerupNodes.set(p.type, row);
+          container.appendChild(row);
+        }
+        const percentage = Math.floor(p.timeLeft / p.duration * 100) + '%';
+        const time = (p.timeLeft / 60).toFixed(1) + 's';
+        const bar = row.querySelector('.powerup-progress');
+        const label = row.querySelector('.powerup-time');
+        if (bar.style.width !== percentage) bar.style.width = percentage;
+        if (label.textContent !== time) label.textContent = time;
       }
     }
 
@@ -2756,8 +2758,7 @@ document.addEventListener('DOMContentLoaded', () => {
         rotation: 0,
         baseGlowSize: size,
         draw() {
-          DeathtripScene.drawPickup(ctx, this);
-          this.animationPhase += 0.1;
+          DeathtripScene.drawPickup(ctx, this, graphics.detail);
         },
         update(speedFactor = 1) {
           if (this.collected) return;
@@ -3041,14 +3042,24 @@ document.addEventListener('DOMContentLoaded', () => {
           return stillActive;
         },
         draw() {
-          for (const p of this.particles) {
+          for (let i = 0; i < this.particles.length; i += graphics.particleStride) {
+            const p = this.particles[i];
             if (p.life <= 0 || p.size <= 0) continue;
+            if (graphics.detail !== 'high') {
+              ctx.globalAlpha = Math.max(0, Math.min(1, p.alpha));
+              ctx.fillStyle = p.color;
+              ctx.beginPath();
+              ctx.arc(p.x, p.y, Math.max(0.8, Math.min(5, p.size)), 0, Math.PI * 2);
+              ctx.fill();
+              ctx.globalAlpha = 1;
+              continue;
+            }
             
           ctx.save();
             ctx.globalAlpha = p.alpha;
             
             // Add glow effect based on particle type
-            ctx.shadowBlur = p.glowIntensity * (p.life / p.maxLife);
+            ctx.shadowBlur = graphics.shadow ? p.glowIntensity * (p.life / p.maxLife) : 0;
             ctx.shadowColor = p.color;
             
             // Translate to particle position
@@ -3137,8 +3148,8 @@ document.addEventListener('DOMContentLoaded', () => {
               ctx.fill();
               
               // Add sparkle effect
-              if (Math.random() < 0.3) {
-                ctx.globalAlpha = p.alpha * Math.random();
+              if (Math.sin(p.rotation + frameCount * 0.19) > 0.6) {
+                ctx.globalAlpha = p.alpha * 0.6;
                 ctx.strokeStyle = 'white';
                 ctx.lineWidth = 1;
                 ctx.beginPath();
@@ -3213,6 +3224,10 @@ document.addEventListener('DOMContentLoaded', () => {
           localStorage.removeItem('highScore');
           localStorage.removeItem('darkMode');
           localStorage.removeItem('soundEnabled');
+          localStorage.removeItem('graphicsQuality');
+          graphics.setMode('auto');
+          qualitySelect.value = 'auto';
+          updateQualityStatus();
           localStorage.removeItem('playerName');
           playerName = 'Anonym';
           document.body.classList.remove('dark-mode');
@@ -3573,6 +3588,15 @@ document.addEventListener('DOMContentLoaded', () => {
     // Initialize touch controls
     setupTouchControls();
     updatePowerUpDisplay();
+    // Prepare the cached road and rider before the first real run, without consuming
+    // a simulation tick, creating obstacles or changing input state.
+    requestAnimationFrame(() => {
+      if (gameRunning || gameOver) return;
+      DeathtripScene.warm(canvas.width, canvas.height);
+      clearCanvas();
+      drawRoad();
+      player.draw();
+    });
   } catch (error) {
     console.error('Game initialization error:', error);
     alert('Error starting game: ' + error.message);

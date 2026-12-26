@@ -73,3 +73,12 @@ Du kan bruke en eksisterende Chromium-installasjon ved å sette `CHROMIUM_EXECUT
 - `tests/responsive.test.cjs` – nettlesertester og kontroll av bevarte grunnverdier
 - `tests/clock.test.cjs` – kontroll av spillklokken
 - `docs/previews/` – skjermbilder av oppsettet
+
+## Grafikk og ytelse
+
+I **Innstillinger → Grafikk** kan du velge Auto (standard), Lett eller Høy.
+Auto starter med rimeligere glødeeffekter og øker detaljnivået gradvis ved god
+ytelse. Veien har bufrede bakgrunnslag, og power-up-visningen gjenbruker
+elementene. Grafikken tegnes maksimalt én gang per nettleserframe; den
+faste spillklokken på 60 simuleringstikk/s styrer fortsatt input, fart,
+kollisjoner, poeng og tid. Valg lagres lokalt, og Lett er nyttig på eldre Macer.

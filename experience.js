@@ -107,16 +107,21 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   document.addEventListener("game:progress", ({ detail }) => {
     const minutes = Math.floor(detail.seconds / 60);
-    runTime.textContent = `${minutes}:${String(detail.seconds % 60).padStart(2, "0")}`;
-    influence.textContent = `${detail.influence}%`;
-    meter.setAttribute("aria-valuenow", String(detail.influence));
-    meter.firstElementChild.style.width = `${detail.influence}%`;
-    document.querySelector(".influence-status").dataset.level =
-      detail.influence >= 70 ? "high" : "normal";
+    const time = `${minutes}:${String(detail.seconds % 60).padStart(2, "0")}`;
+    if (runTime.textContent !== time) runTime.textContent = time;
+    const percent = `${detail.influence}%`;
+    if (influence.textContent !== percent) influence.textContent = percent;
+    const value = String(detail.influence);
+    if (meter.getAttribute("aria-valuenow") !== value) meter.setAttribute("aria-valuenow", value);
+    if (meter.firstElementChild.style.width !== percent) meter.firstElementChild.style.width = percent;
+    const status = document.querySelector(".influence-status");
+    const level = detail.influence >= 70 ? "high" : "normal";
+    if (status.dataset.level !== level) status.dataset.level = level;
     if (detail.score > lastScore && container.dataset.state === "playing") {
-      scoreDisplay.classList.remove("score-pop");
-      void scoreDisplay.offsetWidth;
-      scoreDisplay.classList.add("score-pop");
+      if (typeof scoreDisplay.animate === "function") {
+        scoreDisplay.getAnimations().forEach(animation => animation.cancel());
+        scoreDisplay.animate([{transform:"scale(1)"},{transform:"scale(1.12)",offset:.45},{transform:"scale(1)"}], {duration:280,easing:"ease-out"});
+      }
       if (!recordShown && detail.score > detail.record) {
         recordShown = true;
         feedback("Ny personlig rekord!", "#ffd700", true);
