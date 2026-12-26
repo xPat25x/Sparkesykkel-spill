@@ -174,10 +174,10 @@ window.DeathtripScene = (() => {
     }
     ctx.restore();
   }
-  function drawPickup(ctx, item, quality = "high") {
+  function drawPickup(ctx, item, quality = "high", x = item.x, y = item.y, phase = item.animationPhase) {
     const radius = item.width / 2;
     ctx.save();
-    ctx.translate(item.x, item.y + Math.sin(item.animationPhase) * 3);
+    ctx.translate(x, y + Math.sin(phase) * 3);
     ctx.shadowColor = item.color;
     ctx.shadowBlur = quality === "high" ? 14 : 0;
     ctx.fillStyle = "#111b10";

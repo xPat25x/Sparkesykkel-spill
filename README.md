@@ -78,7 +78,11 @@ Du kan bruke en eksisterende Chromium-installasjon ved å sette `CHROMIUM_EXECUT
 
 I **Innstillinger → Grafikk** kan du velge Auto (standard), Lett eller Høy.
 Auto starter med rimeligere glødeeffekter og øker detaljnivået gradvis ved god
-ytelse. Veien har bufrede bakgrunnslag, og power-up-visningen gjenbruker
-elementene. Grafikken tegnes maksimalt én gang per nettleserframe; den
-faste spillklokken på 60 simuleringstikk/s styrer fortsatt input, fart,
-kollisjoner, poeng og tid. Valg lagres lokalt, og Lett er nyttig på eldre Macer.
+ytelse. Auto endrer bare detaljnivå, ikke bildefrekvensen, og beholder et
+redusert nivå resten av runden hvis høyere kvalitet blir for tung.
+Veien har bufrede bakgrunnslag, og power-up-visningen gjenbruker elementene.
+Grafikken sikter mot 60 bilder/s eller nettleserens tilgjengelige frekvens,
+med interpolasjon av veien, spilleren og trafikken mellom simuleringstikk.
+Spillklokken kjører fortsatt 60 faste steg/s for input, kollisjoner, poeng
+og tid. Fart og Slow Motion beholder sine målverdier, men glir inn og ut.
+Valg lagres lokalt, og Lett er nyttig på eldre Macer.

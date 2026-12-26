@@ -93,6 +93,15 @@ document.addEventListener('DOMContentLoaded', () => {
     const qualityStatus = document.getElementById('graphicsStatus');
     const graphics = new DeathtripGraphics(localStorage.getItem('graphicsQuality') || 'auto');
     let previousRenderTime = null;
+    let hasVisualStep = false;
+    let trafficSpeedScale = 1;
+    const lerp = DeathtripClock.lerp;
+    function rememberMotion(entity) {
+      entity.prevX = entity.x;
+      entity.prevY = entity.y;
+      entity.prevPhase = entity.animationPhase;
+      entity.prevTilt = entity.tilt;
+    }
     function updateQualityStatus() {
       const names = { light: 'Lett', balanced: 'Balansert', high: 'Høy' };
       const text = graphics.mode === 'auto' ? 'Auto · ' + names[graphics.detail] : names[graphics.detail];
@@ -187,16 +196,16 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
-    function drawRoad2D() {
+    function drawRoad2D(frame = frameCount) {
       DeathtripScene.drawRoad(ctx, {
-        width: canvas.width, height: canvas.height, frame: frameCount,
+        width: canvas.width, height: canvas.height, frame,
         drunk: isDrunk ? drunkLevel : 0, distortion: roadDistortion, quality: graphics.detail
       });
     }
 
     // Tegn veien
-    function drawRoad() {
-        drawRoad2D();
+    function drawRoad(frame = frameCount) {
+        drawRoad2D(frame);
     }
 
     // This repository uses the drawn rider below, not a missing scooter.png.
@@ -343,16 +352,17 @@ document.addEventListener('DOMContentLoaded', () => {
       targetTilt: 0,
       speedX: 0,
       speedY: 0,
-      draw() {
+      draw(alpha = 1) {
         ctx.save();
-        ctx.translate(this.x, this.y);
+        const tilt = lerp(this.prevTilt, this.tilt, alpha);
+        ctx.translate(lerp(this.prevX, this.x, alpha), lerp(this.prevY, this.y, alpha));
         
         // Apply drunk effect to drawing
         if (isDrunk) {
           const swayAmount = Math.sin(swayAngle) * (drunkLevel * 0.15);
-          ctx.rotate(this.tilt + swayAmount);
+          ctx.rotate(tilt + swayAmount);
         } else {
-          ctx.rotate(this.tilt);
+          ctx.rotate(tilt);
         }
         
         ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
@@ -522,8 +532,7 @@ document.addEventListener('DOMContentLoaded', () => {
         color: type.color,
         type: type.name,
         isCar: type.isCar,
-        speed: finalSpeed / (activePowerUps.some(p => p.type === 'slowTime') ? 1.35 : 1),
-        slowTimeApplied: activePowerUps.some(p => p.type === 'slowTime'),
+        speed: finalSpeed,
         animationPhase: Math.random() * Math.PI * 2,
         wobbleAmount: wobbleAmount,
         bobAmount: bobAmount,
@@ -535,7 +544,7 @@ document.addEventListener('DOMContentLoaded', () => {
         update(speedFactor = 1) {
           if (this.inCollision && this.type === 'pedestrian') return;
 
-          this.y += this.speed * speedFactor;
+          this.y += this.speed * speedFactor * trafficSpeedScale;
           
           if (this.bobAmount > 0) {
             this.y += Math.sin(this.animationPhase) * this.bobAmount * speedFactor;
@@ -548,11 +557,12 @@ document.addEventListener('DOMContentLoaded', () => {
             const laneWidth = roadWidth / 3;
             
             if (this.type === 'cyclist' && this.moveTowardPlayer) {
-              if (frameCount % 10 === 0 && !this.inCollision) {
+              if (!this.inCollision) {
                 const playerX = player.x;
                 const diffX = playerX - this.x;
                 
-                this.x += diffX * 0.03 * speedFactor;
+                // Same approximate steering strength, spread over each tick.
+                this.x += diffX * (1 - Math.pow(0.97, 0.1)) * speedFactor;
                 
                 this.steeringDirection = diffX > 0 ? 0.5 : -0.5;
                 
@@ -606,7 +616,7 @@ document.addEventListener('DOMContentLoaded', () => {
           
           return this.y > canvas.height + this.height;
         },
-        draw() {
+        draw(alpha = 1) {
           if (this.inCollision && this.type === 'pedestrian') return;
           ctx.save();
           ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
@@ -614,12 +624,15 @@ document.addEventListener('DOMContentLoaded', () => {
           ctx.shadowOffsetY = 2;
           ctx.shadowBlur = graphics.shadow ? 4 : 0;
           
-          const wobble = Math.sin(this.animationPhase) * this.wobbleAmount;
-          const bob = Math.sin(this.animationPhase * 2) * this.bobAmount;
-          const progress = Math.min(1, Math.max(0, this.y / canvas.height));
+          const x = lerp(this.prevX, this.x, alpha);
+          const y = lerp(this.prevY, this.y, alpha);
+          const phase = lerp(this.prevPhase, this.animationPhase, alpha);
+          const wobble = Math.sin(phase) * this.wobbleAmount;
+          const bob = Math.sin(phase * 2) * this.bobAmount;
+          const progress = Math.min(1, Math.max(0, y / canvas.height));
           const scaleFactor = 0.5 + progress * 0.5;
           
-          ctx.translate(this.x + wobble * 10, this.y + bob);
+          ctx.translate(x + wobble * 10, y + bob);
 
           // Draw the obstacle
           if (this.type === 'pedestrian') {
@@ -632,7 +645,7 @@ document.addEventListener('DOMContentLoaded', () => {
             ctx.fill();
             ctx.strokeStyle = '#000';
             ctx.lineWidth = 2;
-            const legOffset = Math.sin(this.animationPhase) * 3;
+            const legOffset = Math.sin(phase) * 3;
             ctx.beginPath();
             ctx.moveTo(-this.width * 0.1, this.height * 0.2);
             ctx.lineTo(-this.width * 0.2, this.height * 0.4 + legOffset);
@@ -654,7 +667,7 @@ document.addEventListener('DOMContentLoaded', () => {
             ctx.fillRect(this.width * 0.3, this.height * 0.4, this.width * 0.1, this.height * 0.05);
           } else if (this.type === 'cyclist') {
             // Calculate lean based on steering or wobble
-            const leanAngle = (this.steeringDirection * 0.1) + (Math.sin(this.animationPhase) * this.wobbleAmount * 0.5);
+            const leanAngle = (this.steeringDirection * 0.1) + (Math.sin(phase) * this.wobbleAmount * 0.5);
             
             ctx.save();
             ctx.rotate(leanAngle); // Apply lean effect
@@ -724,7 +737,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // Legs - animated with pedaling motion
             ctx.strokeStyle = '#424242'; // Dark gray for legs
             ctx.lineWidth = 4;
-            const pedalAngle = this.animationPhase * 2;
+            const pedalAngle = phase * 2;
             // First leg
             ctx.beginPath();
             ctx.moveTo(0, -this.height * 0.15); // Hip joint
@@ -1075,6 +1088,7 @@ document.addEventListener('DOMContentLoaded', () => {
       gamePaused = false;
       releaseControls();
       simulationClock.reset();
+      hasVisualStep = false;
       previousRenderTime = null;
       graphics.lastRender = null;
       setInterfaceState('playing');
@@ -1191,9 +1205,10 @@ document.addEventListener('DOMContentLoaded', () => {
     function gameLoop(timestamp) {
       if (!gameRunning || gamePaused) return;
       const ticks = simulationClock.advance(timestamp);
-      if (gameRunning && !gamePaused && ticks > 0 && graphics.shouldRender(timestamp)) {
+      if (ticks > 0) hasVisualStep = true;
+      if (gameRunning && !gamePaused && hasVisualStep && graphics.shouldRender(timestamp)) {
         const before = performance.now();
-        renderGameFrame();
+        renderGameFrame(simulationClock.alpha);
         const gap = previousRenderTime === null ? 1000 / 60 : timestamp - previousRenderTime;
         previousRenderTime = timestamp;
         graphics.observe(gap, performance.now() - before);
@@ -1209,7 +1224,7 @@ document.addEventListener('DOMContentLoaded', () => {
       } }));
     }
 
-    function renderGameFrame() {
+    function renderGameFrame(alpha = 1) {
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
       ctx.resetTransform ? ctx.resetTransform() : ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1218,9 +1233,9 @@ document.addEventListener('DOMContentLoaded', () => {
       if (motionBlurEnabled && graphics.detail === 'high' && (Math.abs(player.speedX) > 3 || Math.abs(player.speedY) > 3)) applyMotionBlur();
       try {
         if (isDrunk && drunkLevel > 0.1) applyDrunkScreenEffects();
-        drawRoad();
+        drawRoad(Math.max(0, frameCount - 1 + alpha));
         drawWheelTracks();
-        player.draw();
+        player.draw(alpha);
       // Draw player hitbox in debug mode
       if (debugMode) {
         const playerHitbox = {
@@ -1237,7 +1252,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         for (let i = obstacles.length - 1; i >= 0; i--) {
           const obstacle = obstacles[i];
-          obstacle.draw();
+          obstacle.draw(alpha);
           
           // Draw obstacle hitbox in debug mode
           if (debugMode) {
@@ -1278,7 +1293,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         for (let i = collectibles.length - 1; i >= 0; i--) {
           const collectible = collectibles[i];
-          collectible.draw();
+          collectible.draw(alpha);
           
           // Draw collectible hitbox in debug mode
           if (debugMode) {
@@ -1334,6 +1349,11 @@ document.addEventListener('DOMContentLoaded', () => {
       // Wheel-tracks are updated at their original cadence, then drawn independently.
       if (frameCount % 4 === 0 && Math.abs(player.speedX) > 4) updateWheelTracks();
 
+      // Power-ups retain their target speeds but ease in and out over several ticks.
+      player.speed = DeathtripClock.ease(player.speed, activePowerUps.some(p => p.type === 'speed') ? 6.5 * 1.8 : 6.5);
+      trafficSpeedScale = DeathtripClock.ease(trafficSpeedScale, activePowerUps.some(p => p.type === 'slowTime') ? 1 / 1.35 : 1);
+      rememberMotion(player);
+
       frameCount++;
       if (frameCount % obstacleFrequency === 0) {
         obstacles.push(createObstacle());
@@ -1372,6 +1392,7 @@ document.addEventListener('DOMContentLoaded', () => {
       // Process obstacles with optimized collision detection
       for (let i = obstacles.length - 1; i >= 0; i--) {
         const obstacle = obstacles[i];
+        rememberMotion(obstacle);
         const isOffScreen = obstacle.update(speedFactor);
         if (isOffScreen) {
           obstacles.splice(i, 1);
@@ -1405,6 +1426,7 @@ document.addEventListener('DOMContentLoaded', () => {
       // Process collectibles
       for (let i = collectibles.length - 1; i >= 0; i--) {
         const collectible = collectibles[i];
+        rememberMotion(collectible);
         const isOffScreen = collectible.update(speedFactor);
         if (isOffScreen) {
           collectibles.splice(i, 1);
@@ -2093,6 +2115,9 @@ document.addEventListener('DOMContentLoaded', () => {
       player.tilt = 0;
       player.targetTilt = 0;
       player.speed = 6.5;
+      trafficSpeedScale = 1;
+      hasVisualStep = false;
+      rememberMotion(player);
       player.speedX = 0;
       player.speedY = 0;
       
@@ -2632,15 +2657,6 @@ document.addEventListener('DOMContentLoaded', () => {
       // Apply power up effects
       if (collectible.type === 'shield') {
         // Shield is already applied by presence in activePowerUps
-      } else if (collectible.type === 'speed') {
-        player.speed *= 1.8;
-      } else if (collectible.type === 'slowTime') {
-        for (const obstacle of obstacles) {
-          if (!obstacle.slowTimeApplied) {
-            obstacle.speed /= 1.35;
-            obstacle.slowTimeApplied = true;
-          }
-        }
       } else if (collectible.type === 'points') {
         score += 10;
         scoreDisplay.textContent = score;
@@ -2677,16 +2693,6 @@ document.addEventListener('DOMContentLoaded', () => {
       for (let i = activePowerUps.length - 1; i >= 0; i--) {
         activePowerUps[i].timeLeft--;
         if (activePowerUps[i].timeLeft <= 0) {
-          if (activePowerUps[i].type === 'speed') {
-            player.speed /= 1.8;
-          } else if (activePowerUps[i].type === 'slowTime') {
-            for (const obstacle of obstacles) {
-              if (obstacle.slowTimeApplied) {
-                obstacle.speed *= 1.35;
-                obstacle.slowTimeApplied = false;
-              }
-            }
-          }
           activePowerUps.splice(i, 1);
         }
       }
@@ -2757,8 +2763,10 @@ document.addEventListener('DOMContentLoaded', () => {
         animationPhase: 0,
         rotation: 0,
         baseGlowSize: size,
-        draw() {
-          DeathtripScene.drawPickup(ctx, this, graphics.detail);
+        draw(alpha = 1) {
+          DeathtripScene.drawPickup(ctx, this, graphics.detail,
+            lerp(this.prevX, this.x, alpha), lerp(this.prevY, this.y, alpha),
+            lerp(this.prevPhase, this.animationPhase, alpha));
         },
         update(speedFactor = 1) {
           if (this.collected) return;

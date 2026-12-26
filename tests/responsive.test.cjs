@@ -31,6 +31,7 @@ before(async () => {
             getHighscores, pauseGame, resumeGame, applyPowerUps, createObstacle, createCollectible,
             checkCollision, checkCollectibleCollision,
             get frameCount() { return frameCount; }, get activePowerUps() { return activePowerUps; },
+            get trafficSpeedScale() { return trafficSpeedScale; },
             get score() { return score; }, set score(value) { score = value; },
             get obstacles() { return obstacles; },
             get collectibles() { return collectibles; } };
@@ -422,9 +423,14 @@ test("Power-up collection still works and uses the original duration and speed r
       color: "#ff0",
       icon: "⚡",
     });
-    return [speed, __gameTest.player.speed];
+    const immediate = __gameTest.player.speed;
+    __stepFrames(1);
+    __stepFrames(60);
+    return [speed, immediate, __gameTest.player.speed, __gameTest.activePowerUps.find(p => p.type === "speed").duration];
   });
-  assert.equal(result[1], result[0] * 1.8);
+  assert.equal(result[1], result[0], "Pickup does not instantly change velocity");
+  assert.ok(Math.abs(result[2] - result[0] * 1.8) < 0.02);
+  assert.equal(result[3], 240);
   assert.match(
     await page.locator("#powerupContainer").textContent(),
     /Fart|Hastighet/,
@@ -660,61 +666,67 @@ test("Repeated speed pickups refresh their timer once and never leak into a new 
   const page = await open(390, 844, true, true);
   await page.click("#startBtn");
   const result = await page.evaluate(() => {
-    const pickup = { type: "speed", duration: 2, color: "#FFD54F", icon: "⚡" };
+    const pickup = { type: "speed", duration: 100, color: "#FFD54F", icon: "⚡" };
     __gameTest.collectPowerUp(pickup);
+    __stepFrames(1);
+    __stepFrames(20);
     const first = __gameTest.player.speed;
     __gameTest.collectPowerUp(pickup);
     const repeated = __gameTest.player.speed;
-    __gameTest.applyPowerUps();
-    __gameTest.applyPowerUps();
-    const expired = __gameTest.player.speed;
+    const refreshed = __gameTest.activePowerUps.filter(p => p.type === "speed");
+    const timer = refreshed[0].timeLeft;
+    const count = refreshed.length;
+    // End the effect without advancing traffic, then sample the eased release.
+    for (let i = 0; i < 100; i++) __gameTest.applyPowerUps();
+    const beforeRelease = __gameTest.player.speed;
+    __stepFrames(40);
+    const released = __gameTest.player.speed;
     __gameTest.collectPowerUp(pickup);
     __gameTest.endGame();
     __gameTest.startGame();
-    return [first, repeated, expired, __gameTest.player.speed];
+    return { first, repeated, timer, count, beforeRelease, released, restarted: __gameTest.player.speed };
   });
-  assert.deepEqual(result, [6.5 * 1.8, 6.5 * 1.8, 6.5, 6.5]);
+  assert.ok(result.first > 6.5 && result.first < 6.5 * 1.8);
+  assert.equal(result.repeated, result.first);
+  assert.equal(result.count, 1);
+  assert.equal(result.timer, 100);
+  assert.equal(result.beforeRelease, result.first);
+  assert.ok(result.released > 6.5 && result.released < 6.6);
+  assert.equal(result.restarted, 6.5);
   await finish(page);
 });
 
-test("Slow motion refreshes without compounding; old and newly spawned traffic return to baseline", async () => {
+test("Slow motion refreshes without compounding; new traffic shares the same eased speed", async () => {
   const page = await open(390, 844, true, true);
   await page.click("#startBtn");
   const result = await page.evaluate(() => {
     const initial = __gameTest.createObstacle();
     const base = initial.speed;
     __gameTest.obstacles.push(initial);
-    const pickup = {
-      type: "slowTime",
-      duration: 2,
-      color: "#9C27B0",
-      icon: "⏱️",
-    };
+    const pickup = { type: "slowTime", duration: 100, color: "#9C27B0", icon: "⏱️" };
     __gameTest.collectPowerUp(pickup);
-    const first = initial.speed;
+    const immediate = __gameTest.trafficSpeedScale;
+    __stepFrames(1);
+    __stepFrames(20);
+    const first = __gameTest.trafficSpeedScale;
     __gameTest.collectPowerUp(pickup);
-    const second = initial.speed;
+    const refreshed = __gameTest.trafficSpeedScale;
     const fresh = __gameTest.createObstacle();
+    const freshBase = fresh.speed;
     __gameTest.obstacles.push(fresh);
-    const freshBaseline = fresh.speed * 1.35;
-    __gameTest.applyPowerUps();
-    __gameTest.applyPowerUps();
-    return [
-      base,
-      first,
-      second,
-      initial.speed,
-      fresh.speed,
-      freshBaseline,
-      initial.slowTimeApplied,
-      fresh.slowTimeApplied,
-    ];
+    for (let i = 0; i < 100; i++) __gameTest.applyPowerUps();
+    const beforeRelease = __gameTest.trafficSpeedScale;
+    __stepFrames(40);
+    return { base, immediate, first, refreshed, beforeRelease, released: __gameTest.trafficSpeedScale,
+      oldSpeed: initial.speed, freshBase, freshSpeed: fresh.speed };
   });
-  assert.equal(result[1], result[0] / 1.35);
-  assert.equal(result[2], result[1]);
-  assert.ok(Math.abs(result[3] - result[0]) < 1e-10);
-  assert.equal(result[4], result[5]);
-  assert.deepEqual(result.slice(6), [false, false]);
+  assert.equal(result.immediate, 1);
+  assert.ok(result.first < 1 && result.first > 1 / 1.35);
+  assert.equal(result.refreshed, result.first);
+  assert.equal(result.beforeRelease, result.first);
+  assert.ok(result.released > 0.99 && result.released <= 1);
+  assert.equal(result.oldSpeed, result.base);
+  assert.equal(result.freshSpeed, result.freshBase);
   await finish(page);
 });
 
